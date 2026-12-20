@@ -20,7 +20,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useAudit } from '../context/AuditContext';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { saveLocalData, saveLocalDataAsync, loadLocalDataAsync, mergeAuditData, SCHEMA_VERSION, migrateData, appendAuditLog, loadAuditLog, clearAuditLog, getLastExportAt, setLastExportAt, getLocalStorageUsage, validateAuditData, type AuditLogEntry } from '../services/wciService';
 import { idbGet, idbSet } from '../services/idbStore';
 import type { UserRole, WciAuditData } from '../types';
@@ -429,9 +429,10 @@ export function WciAuditShell() {
     }
   };
 
-  const getSupabase = (): SupabaseClient | null => {
+  const getSupabase = async (): Promise<SupabaseClient | null> => {
     if (!supabaseUrl || !supabaseKey) return null;
     try {
+      const { createClient } = await import('@supabase/supabase-js');
       return createClient(supabaseUrl, supabaseKey);
     } catch {
       return null;
@@ -455,7 +456,7 @@ export function WciAuditShell() {
     const payload = { schemaVersion: SCHEMA_VERSION, data: backupDataRef.current, exportedAt: new Date().toISOString() };
     try {
       if (cloudProvider === 'supabase') {
-        const sb = getSupabase();
+        const sb = await getSupabase();
         if (!sb) {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
           return;
@@ -489,7 +490,7 @@ export function WciAuditShell() {
     try {
       let parsed: any;
       if (cloudProvider === 'supabase') {
-        const sb = getSupabase();
+        const sb = await getSupabase();
         if (!sb) {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
           return;
@@ -1145,7 +1146,7 @@ export function WciAuditShell() {
                 <label className="block text-xs font-medium text-slate-700 mb-1">Supabase URL</label>
                 <input type="url" value={supabaseUrl} onChange={(e) => setSupabaseUrl(e.target.value)} placeholder="https://xxx.supabase.co" className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
                 <label className="block text-xs font-medium text-slate-700 mb-1">{lang === 'fr' ? 'Clé anon (publishable)' : 'Anon (publishable) key'}</label>
-                <input type="password" value={supabaseKey} onChange={(e) => setSupabaseKey(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
+                <input type="password" aria-label="Supabase anon key" value={supabaseKey} onChange={(e) => setSupabaseKey(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
                 <label className="block text-xs font-medium text-slate-700 mb-1">{lang === 'fr' ? 'Bucket' : 'Bucket'}</label>
                 <input type="text" value={supabaseBucket} onChange={(e) => setSupabaseBucket(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
               </>

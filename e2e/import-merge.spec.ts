@@ -128,7 +128,7 @@ test.describe('Supabase Storage backup (browser)', () => {
     await page.getByRole('button', { name: /cloud/i }).click();
     await page.getByRole('button', { name: /supabase storage/i }).click();
     await page.getByPlaceholder('https://xxx.supabase.co').fill(SUPABASE_URL);
-    const keyInput = page.locator('input[type="password"]').last();
+    const keyInput = page.getByLabel('Supabase anon key');
     await keyInput.fill('anon-key-test');
 
     const savePromise = dialogs.next();
@@ -147,7 +147,7 @@ test.describe('Supabase Storage backup (browser)', () => {
     await page.getByRole('button', { name: /cloud/i }).click();
     await page.getByRole('button', { name: /supabase storage/i }).click();
     await page.getByPlaceholder('https://xxx.supabase.co').fill(SUPABASE_URL);
-    const keyInput = page.locator('input[type="password"]').last();
+    const keyInput = page.getByLabel('Supabase anon key');
     await keyInput.fill('anon-key-test');
 
     const dialogs = dialogQueue(page);
