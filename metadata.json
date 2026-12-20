@@ -1,0 +1,6 @@
+{
+  "name": "WCI Côte d'Ivoire — Station Portal",
+  "description": "Portail bilingue de gestion des stations, trésorerie FMC et audit national pour Winners Chapel International Côte d'Ivoire (WCI-Issia, WCI-Yopougon, WCI-Cocody).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
