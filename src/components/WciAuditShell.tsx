@@ -71,6 +71,35 @@ const ROLE_OPTIONS: { key: UserRole; label: (isFr: boolean) => string }[] = [
   },
 ];
 
+const SUPABASE_BACKUP_FILE = 'wci-audit-backup.json';
+
+function generateSupabaseFolder(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return 'wci-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function sanitizeSupabaseFolder(value: string): string {
+  return value.trim().replace(/[^A-Za-z0-9_-]/g, '');
+}
+
+// The folder name is a secret: the storage rules allow one exact file path.
+function loadSupabaseFolder(): string {
+  try {
+    const saved = sanitizeSupabaseFolder(localStorage.getItem('wci_supabase_path') || '');
+    if (saved) return saved;
+    const generated = generateSupabaseFolder();
+    localStorage.setItem('wci_supabase_path', generated);
+    return generated;
+  } catch {
+    return generateSupabaseFolder();
+  }
+}
+
 export function WciAuditShell() {
   const {
     lang,
@@ -114,6 +143,7 @@ export function WciAuditShell() {
   const [supabaseUrl, setSupabaseUrl] = useState<string>(() => localStorage.getItem('wci_supabase_url') || '');
   const [supabaseKey, setSupabaseKey] = useState<string>(() => localStorage.getItem('wci_supabase_key') || '');
   const [supabaseBucket, setSupabaseBucket] = useState<string>(() => localStorage.getItem('wci_supabase_bucket') || 'wci-backups');
+  const [supabaseFolder, setSupabaseFolder] = useState<string>(() => loadSupabaseFolder());
   const backupDataRef = useRef<WciAuditData | null>(null);
   backupDataRef.current = data;
 
@@ -429,6 +459,8 @@ export function WciAuditShell() {
     }
   };
 
+  const supabaseBackupPath = () => `${sanitizeSupabaseFolder(supabaseFolder) || 'wci-backups'}/${SUPABASE_BACKUP_FILE}`;
+
   const getSupabase = async (): Promise<SupabaseClient | null> => {
     if (!supabaseUrl || !supabaseKey) return null;
     try {
@@ -442,9 +474,12 @@ export function WciAuditShell() {
   const saveCloudConfig = () => {
     localStorage.setItem('wci_cloud_provider', cloudProvider);
     if (cloudProvider === 'supabase') {
+      const folder = sanitizeSupabaseFolder(supabaseFolder) || generateSupabaseFolder();
+      setSupabaseFolder(folder);
       localStorage.setItem('wci_supabase_url', supabaseUrl);
       localStorage.setItem('wci_supabase_key', supabaseKey);
       localStorage.setItem('wci_supabase_bucket', supabaseBucket);
+      localStorage.setItem('wci_supabase_path', folder);
     } else {
       localStorage.setItem('wci_cloud_url', cloudUrl);
       localStorage.setItem('wci_cloud_token', cloudToken);
@@ -462,7 +497,7 @@ export function WciAuditShell() {
           return;
         }
         const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-        const path = 'wci-audit-backup.json';
+        const path = supabaseBackupPath();
         const { error } = await sb.storage.from(supabaseBucket).upload(path, blob, { upsert: true, contentType: 'application/json' });
         if (error) throw error;
       } else {
@@ -495,7 +530,7 @@ export function WciAuditShell() {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
           return;
         }
-        const { data, error } = await sb.storage.from(supabaseBucket).download('wci-audit-backup.json');
+        const { data, error } = await sb.storage.from(supabaseBucket).download(supabaseBackupPath());
         if (error || !data) throw error || new Error('no data');
         parsed = JSON.parse(await data.text());
       } else {
@@ -541,7 +576,7 @@ export function WciAuditShell() {
     if (!configured) return;
     const id = window.setInterval(() => { void handleCloudBackup(); }, 5 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [cloudProvider, cloudUrl, cloudToken, supabaseUrl, supabaseKey]);
+  }, [cloudProvider, cloudUrl, cloudToken, supabaseUrl, supabaseKey, supabaseBucket, supabaseFolder]);
 
   const handlePrintReport = () => {
     const stationName = activeStation?.name || 'Station';
@@ -1149,6 +1184,28 @@ export function WciAuditShell() {
                 <input type="password" aria-label="Supabase anon key" value={supabaseKey} onChange={(e) => setSupabaseKey(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
                 <label className="block text-xs font-medium text-slate-700 mb-1">{lang === 'fr' ? 'Bucket' : 'Bucket'}</label>
                 <input type="text" value={supabaseBucket} onChange={(e) => setSupabaseBucket(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
+                <label className="block text-xs font-medium text-slate-700 mb-1">{lang === 'fr' ? 'Dossier privé (secret)' : 'Private folder (secret)'}</label>
+                <div className="flex flex-wrap gap-2 mb-2">
+                  <input
+                    type="text"
+                    aria-label="Supabase private folder"
+                    value={supabaseFolder}
+                    onChange={(e) => setSupabaseFolder(e.target.value)}
+                    spellCheck={false}
+                    autoComplete="off"
+                    className="flex-1 min-w-[160px] border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSupabaseFolder(generateSupabaseFolder())}
+                    className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-medium hover:bg-slate-50"
+                  >
+                    {lang === 'fr' ? 'Générer' : 'Generate'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 mb-3 break-all">
+                  {lang === 'fr' ? 'Fichier :' : 'File:'} {sanitizeSupabaseFolder(supabaseFolder) || 'wci-backups'}/{SUPABASE_BACKUP_FILE}
+                </p>
               </>
             ) : (
               <>
@@ -1182,7 +1239,9 @@ export function WciAuditShell() {
             </div>
             <p className="text-[11px] text-slate-500 mt-3">
               {cloudProvider === 'supabase'
-                ? (lang === 'fr' ? 'Stocke le fichier wci-audit-backup.json dans le bucket Supabase configuré.' : 'Stores wci-audit-backup.json in the configured Supabase bucket.')
+                ? (lang === 'fr'
+                  ? 'Le dossier privé est un secret. Copiez-le dans les règles SQL du dashboard Supabase (voir docs/cloud-backup-supabase.md).'
+                  : 'The private folder is a secret. Copy it into the SQL rules in your Supabase dashboard (see docs/cloud-backup-supabase.md).')
                 : (lang === 'fr' ? 'Utilisez n\'importe quel endpoint HTTP qui accepte un JSON (POST) et renvoie un JSON (GET).' : 'Use any HTTP endpoint that accepts JSON (POST) and returns JSON (GET).')}
             </p>
           </div>
