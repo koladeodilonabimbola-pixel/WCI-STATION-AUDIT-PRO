@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const PAYLOAD = {
   schemaVersion: 1,
@@ -174,6 +176,169 @@ test.describe('Supabase Storage backup (browser)', () => {
 });
 
 const SUPABASE_URL = 'https://supabase.test';
+
+const ENCRYPTED_PASSPHRASE = 'correct horse battery staple';
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function decryptEnvelope(envelope: any, passphrase: string): Promise<any> {
+  const subtle = webcrypto.subtle as any;
+  const material = await subtle.importKey(
+    'raw',
+    new TextEncoder().encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  const key = await subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: decodeBase64(envelope.salt), iterations: envelope.iterations },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt'],
+  );
+  const plain = await subtle.decrypt(
+    { name: 'AES-GCM', iv: decodeBase64(envelope.iv) },
+    key,
+    decodeBase64(envelope.ciphertext),
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function downloadEncryptedBackup(page: any, dialogs: ReturnType<typeof dialogQueue>): Promise<{ name: string; buffer: any }> {
+  const downloadPromise = page.waitForEvent('download');
+  const alertPromise = dialogs.next();
+  await page.getByRole('button', { name: /télécharger la sauvegarde chiffrée|download encrypted backup/i }).click();
+  const download = await downloadPromise;
+  const alertMsg = await alertPromise;
+  expect(alertMsg).toMatch(/téléchargée|downloaded/i);
+  const filePath = await download.path();
+  return { name: download.suggestedFilename(), buffer: await readFile(filePath) };
+}
+
+test.describe('Encrypted backup file (browser)', () => {
+  test.beforeEach(async ({ page }) => {
+    await clearStorage(page);
+  });
+
+  test('exports an encrypted backup from the default cloud tab', async ({ page }) => {
+    await enterDemo(page);
+    const dialogs = dialogQueue(page);
+
+    await page.getByRole('button', { name: /cloud/i }).click();
+
+    // The encrypted file tab is the default: no tab click needed.
+    const passphraseInput = page.getByLabel('Backup passphrase');
+    await expect(passphraseInput).toBeVisible();
+    await expect(page.getByRole('button', { name: /télécharger la sauvegarde chiffrée|download encrypted backup/i })).toBeVisible();
+    await expect(page.getByPlaceholder('https://...')).toHaveCount(0);
+
+    // A short passphrase is refused.
+    await passphraseInput.fill('short');
+    const shortAlert = dialogs.next();
+    await page.getByRole('button', { name: /télécharger la sauvegarde chiffrée|download encrypted backup/i }).click();
+    expect((await shortAlert).toLowerCase()).toMatch(/au moins 8|at least 8/);
+
+    // A valid passphrase downloads an encrypted envelope.
+    await passphraseInput.fill(ENCRYPTED_PASSPHRASE);
+    const { name, buffer } = await downloadEncryptedBackup(page, dialogs);
+    expect(name).toMatch(/^wci-audit-backup-\d{4}-\d{2}-\d{2}\.wci\.json$/);
+
+    const raw = String(buffer);
+    expect(raw).not.toContain('WCI-Issia');
+    expect(raw).not.toContain(ENCRYPTED_PASSPHRASE);
+    expect(raw).not.toContain('schemaVersion');
+
+    const envelope = JSON.parse(raw);
+    expect(envelope.format).toBe('wci-encrypted-backup');
+    expect(envelope.version).toBe(1);
+    expect(envelope.kdf).toBe('PBKDF2-SHA256');
+    expect(envelope.iterations).toBeGreaterThanOrEqual(100000);
+    expect(typeof envelope.salt).toBe('string');
+    expect(typeof envelope.iv).toBe('string');
+    expect(typeof envelope.ciphertext).toBe('string');
+
+    const decrypted = await decryptEnvelope(envelope, ENCRYPTED_PASSPHRASE);
+    expect(decrypted.schemaVersion).toBe(1);
+    const stationNames = decrypted.data.stations.map((s: any) => s.name);
+    expect(stationNames).toContain('WCI-Issia');
+    expect(stationNames.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('restores an encrypted backup and rejects a wrong passphrase', async ({ page }) => {
+    await enterDemo(page);
+    const dialogs = dialogQueue(page);
+
+    await page.getByRole('button', { name: /cloud/i }).click();
+    await expect(page.getByLabel('Backup passphrase')).toBeVisible();
+    await page.getByLabel('Backup passphrase').fill(ENCRYPTED_PASSPHRASE);
+    const { buffer } = await downloadEncryptedBackup(page, dialogs);
+
+    // Change local data: merge the E2E station into the demo data.
+    page.removeAllListeners('dialog');
+    page.on('dialog', async (d) => { await d.accept(); });
+    const fileInput = page.locator('input[accept="application/json"]');
+    const importNavigation = page.waitForNavigation({ waitUntil: 'load', timeout: 20000 }).catch(() => null);
+    await fileInput.setInputFiles({
+      name: 'merge.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(PAYLOAD)),
+    });
+    await importNavigation;
+    await enterDemo(page);
+    const stationSelect = page.locator('select[aria-label="Station"]');
+    await expect(stationSelect).toContainText('E2E Station', { timeout: 20000 });
+
+    // Reopen the cloud modal: encrypted file tab is the default after reload.
+    await page.getByRole('button', { name: /cloud/i }).click();
+    const passphraseInput = page.getByLabel('Backup passphrase');
+    await expect(passphraseInput).toBeVisible();
+    const encryptedInput = page.getByLabel('Encrypted backup file');
+
+    // Wrong passphrase: alert, no reload, data unchanged.
+    let wrongAlertResolver: ((msg: string) => void) | null = null;
+    page.removeAllListeners('dialog');
+    page.on('dialog', async (d) => {
+      const msg = d.message();
+      if (d.type() === 'alert' && /phrase secrète incorrecte|wrong passphrase/i.test(msg)) {
+        await d.accept();
+        wrongAlertResolver?.(msg);
+        return;
+      }
+      await d.accept();
+    });
+    await passphraseInput.fill('wrong passphrase value');
+    const wrongAlert = new Promise<string>((resolve) => { wrongAlertResolver = resolve; });
+    await encryptedInput.setInputFiles({ name: 'backup.wci.json', mimeType: 'application/json', buffer });
+    expect(await wrongAlert).toMatch(/phrase secrète incorrecte|wrong passphrase/i);
+    await expect(stationSelect).toContainText('E2E Station');
+
+    // Correct passphrase, confirm restore, replace existing data.
+    page.removeAllListeners('dialog');
+    page.on('dialog', async (d) => {
+      const msg = d.message().toLowerCase();
+      if (d.type() === 'confirm' && (msg.includes('fusionner') || msg.includes('merge'))) {
+        await d.dismiss();
+      } else {
+        await d.accept();
+      }
+    });
+    await passphraseInput.fill(ENCRYPTED_PASSPHRASE);
+    const restoreNavigation = page.waitForNavigation({ waitUntil: 'load', timeout: 20000 }).catch(() => null);
+    await encryptedInput.setInputFiles({ name: 'backup.wci.json', mimeType: 'application/json', buffer });
+    await restoreNavigation;
+    await enterDemo(page);
+
+    const restoredSelect = page.locator('select[aria-label="Station"]');
+    await expect(restoredSelect).toContainText('WCI-Issia', { timeout: 20000 });
+    await expect(restoredSelect).not.toContainText('E2E Station');
+  });
+});
 
 test.describe('Cloud backup (browser)', () => {
   test.beforeEach(async ({ page }) => {
