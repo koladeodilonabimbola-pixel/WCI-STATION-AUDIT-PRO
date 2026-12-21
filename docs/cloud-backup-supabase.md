@@ -119,6 +119,25 @@ file. Delete it to avoid a stale copy.
 3. Click **Restore** (Restaurer). The app downloads that file and replaces or
    merges the local data.
 
+## If the backup fails with a row-level security error
+
+The folder in the SQL rule and the folder in the app do not match. Open the app,
+copy the **Private folder (secret)** value, and replace the value in all three
+policies. The app also saves the folder when you edit the field or click
+**Generate**, but click **Save** after any change.
+
+To check the rules in the SQL Editor:
+
+```sql
+select policyname, cmd, roles, qual, with_check
+from pg_policies
+where schemaname = 'storage' and tablename = 'objects'
+  and policyname like 'wci private backup%';
+```
+
+You must see three rules (`INSERT`, `UPDATE`, `SELECT`). Each rule must contain
+the same folder value as the app.
+
 ## If the private folder leaks
 
 1. In the app, click **Generate** to make a new private folder, then click

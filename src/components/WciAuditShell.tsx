@@ -459,7 +459,25 @@ export function WciAuditShell() {
     }
   };
 
-  const supabaseBackupPath = () => `${sanitizeSupabaseFolder(supabaseFolder) || 'wci-backups'}/${SUPABASE_BACKUP_FILE}`;
+  const persistSupabaseFolder = (value: string) => {
+    const folder = sanitizeSupabaseFolder(value);
+    if (!folder) return '';
+    try {
+      localStorage.setItem('wci_supabase_path', folder);
+    } catch {
+      // ignore
+    }
+    return folder;
+  };
+
+  const supabaseBackupPath = () => {
+    const folder = persistSupabaseFolder(supabaseFolder);
+    if (!folder) {
+      window.alert(lang === 'fr' ? 'Renseignez le dossier privé.' : 'Enter the private folder.');
+      return '';
+    }
+    return `${folder}/${SUPABASE_BACKUP_FILE}`;
+  };
 
   const getSupabase = async (): Promise<SupabaseClient | null> => {
     if (!supabaseUrl || !supabaseKey) return null;
@@ -498,6 +516,7 @@ export function WciAuditShell() {
         }
         const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
         const path = supabaseBackupPath();
+        if (!path) return;
         const { error } = await sb.storage.from(supabaseBucket).upload(path, blob, { upsert: true, contentType: 'application/json' });
         if (error) throw error;
       } else {
@@ -530,7 +549,9 @@ export function WciAuditShell() {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
           return;
         }
-        const { data, error } = await sb.storage.from(supabaseBucket).download(supabaseBackupPath());
+        const backupPath = supabaseBackupPath();
+        if (!backupPath) return;
+        const { data, error } = await sb.storage.from(supabaseBucket).download(backupPath);
         if (error || !data) throw error || new Error('no data');
         parsed = JSON.parse(await data.text());
       } else {
@@ -1190,14 +1211,21 @@ export function WciAuditShell() {
                     type="text"
                     aria-label="Supabase private folder"
                     value={supabaseFolder}
-                    onChange={(e) => setSupabaseFolder(e.target.value)}
+                    onChange={(e) => {
+                      setSupabaseFolder(e.target.value);
+                      persistSupabaseFolder(e.target.value);
+                    }}
                     spellCheck={false}
                     autoComplete="off"
                     className="flex-1 min-w-[160px] border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono"
                   />
                   <button
                     type="button"
-                    onClick={() => setSupabaseFolder(generateSupabaseFolder())}
+                    onClick={() => {
+                      const next = generateSupabaseFolder();
+                      setSupabaseFolder(next);
+                      persistSupabaseFolder(next);
+                    }}
                     className="rounded-lg border border-slate-200 px-2 py-2 text-xs font-medium hover:bg-slate-50"
                   >
                     {lang === 'fr' ? 'Générer' : 'Generate'}
