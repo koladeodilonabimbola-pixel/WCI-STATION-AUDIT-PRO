@@ -23,6 +23,7 @@ import { useAudit } from '../context/AuditContext';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { saveLocalData, saveLocalDataAsync, loadLocalDataAsync, mergeAuditData, SCHEMA_VERSION, migrateData, appendAuditLog, loadAuditLog, clearAuditLog, getLastExportAt, setLastExportAt, getLocalStorageUsage, validateAuditData, type AuditLogEntry } from '../services/wciService';
 import { idbGet, idbSet } from '../services/idbStore';
+import { encryptBackup, decryptBackup, isEncryptedBackup } from '../services/backupCrypto';
 import type { UserRole, WciAuditData } from '../types';
 import { LangSwitch } from './AuditUi';
 import { AuditMemoPage } from './pages/AuditMemoPage';
@@ -139,7 +140,8 @@ export function WciAuditShell() {
   const [showCloud, setShowCloud] = useState(false);
   const [cloudUrl, setCloudUrl] = useState<string>(() => localStorage.getItem('wci_cloud_url') || '');
   const [cloudToken, setCloudToken] = useState<string>(() => localStorage.getItem('wci_cloud_token') || '');
-  const [cloudProvider, setCloudProvider] = useState<'folder' | 'generic' | 'supabase'>(() => (localStorage.getItem('wci_cloud_provider') === 'generic' ? 'generic' : 'folder'));
+  const [cloudProvider, setCloudProvider] = useState<'encrypted' | 'folder' | 'generic' | 'supabase'>(() => (localStorage.getItem('wci_cloud_provider') === 'generic' ? 'generic' : 'encrypted'));
+  const [backupPassphrase, setBackupPassphrase] = useState('');
   const [supabaseUrl, setSupabaseUrl] = useState<string>(() => localStorage.getItem('wci_supabase_url') || '');
   const [supabaseKey, setSupabaseKey] = useState<string>(() => localStorage.getItem('wci_supabase_key') || '');
   const [supabaseBucket, setSupabaseBucket] = useState<string>(() => localStorage.getItem('wci_supabase_bucket') || 'wci-backups');
@@ -229,6 +231,7 @@ export function WciAuditShell() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const xlsxInputRef = useRef<HTMLInputElement>(null);
+  const encryptedFileInputRef = useRef<HTMLInputElement>(null);
 
   const handleImportData = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -466,6 +469,73 @@ export function WciAuditShell() {
         : (lang === 'fr' ? 'Impossible d\'écrire dans ce dossier.' : 'Cannot write to this folder.'));
     } catch {
       // user cancelled
+    }
+  };
+
+  const handleEncryptedExport = async () => {
+    if (backupPassphrase.length < 8) {
+      window.alert(lang === 'fr' ? 'Utilisez une phrase secrète d\'au moins 8 caractères.' : 'Use a passphrase of at least 8 characters.');
+      return;
+    }
+    try {
+      const payload = { schemaVersion: SCHEMA_VERSION, data: backupDataRef.current ?? data, exportedAt: new Date().toISOString() };
+      const envelope = await encryptBackup(payload, backupPassphrase);
+      const blob = new Blob([JSON.stringify(envelope)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wci-audit-backup-${new Date().toISOString().slice(0, 10)}.wci.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      appendAuditLog('export', lang === 'fr' ? 'Sauvegarde chiffrée' : 'Encrypted backup');
+      setAuditLog(loadAuditLog());
+      window.alert(lang === 'fr' ? 'Sauvegarde chiffrée téléchargée.' : 'Encrypted backup downloaded.');
+    } catch {
+      window.alert(lang === 'fr' ? 'Échec de la sauvegarde chiffrée.' : 'Encrypted backup failed.');
+    }
+  };
+
+  const handleEncryptedFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!backupPassphrase) {
+      window.alert(lang === 'fr' ? 'Entrez la phrase secrète d\'abord.' : 'Enter the passphrase first.');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!isEncryptedBackup(parsed)) {
+        window.alert(lang === 'fr' ? 'Ce fichier n\'est pas une sauvegarde chiffrée.' : 'This file is not an encrypted backup.');
+        return;
+      }
+      let decrypted: any;
+      try {
+        decrypted = await decryptBackup(parsed, backupPassphrase);
+      } catch {
+        window.alert(lang === 'fr' ? 'Phrase secrète incorrecte ou fichier modifié.' : 'Wrong passphrase or changed file.');
+        return;
+      }
+      const payload = decrypted && typeof decrypted === 'object' && decrypted.data ? decrypted.data : decrypted;
+      const migrated = migrateData(payload);
+      if (!validateAuditData(migrated)) {
+        window.alert(lang === 'fr' ? 'Données invalides dans le fichier.' : 'Invalid data in the file.');
+        return;
+      }
+      if (!window.confirm(lang === 'fr' ? 'Restaurer les données depuis ce fichier chiffré ?' : 'Restore data from this encrypted file?')) return;
+      const merge = window.confirm(lang === 'fr' ? 'Fusionner avec les données existantes ? (OK = fusionner, Annuler = remplacer)' : 'Merge with existing data? (OK = merge, Cancel = replace)');
+      if (merge) {
+        const existing = await loadLocalDataAsync();
+        await saveLocalDataAsync(mergeAuditData(existing || {}, migrated));
+      } else {
+        await saveLocalDataAsync(migrated);
+      }
+      appendAuditLog('import', lang === 'fr' ? 'Restauration chiffrée' : 'Encrypted restore');
+      window.location.reload();
+    } catch {
+      window.alert(lang === 'fr' ? 'Échec de la restauration chiffrée.' : 'Encrypted restore failed.');
     }
   };
 
@@ -1215,18 +1285,55 @@ export function WciAuditShell() {
               <h2 id="cloud-title" className="text-base font-semibold">{lang === 'fr' ? 'Sauvegarde cloud' : 'Cloud backup'}</h2>
               <button type="button" onClick={() => setShowCloud(false)} className="text-slate-500 hover:text-slate-900" aria-label="Close">✕</button>
             </div>
-            <div className="flex flex-wrap gap-2 mb-3">
-              <button type="button" onClick={() => setCloudProvider('folder')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'folder' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <button type="button" onClick={() => setCloudProvider('encrypted')} className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'encrypted' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+                {lang === 'fr' ? 'Fichier chiffré' : 'Encrypted file'}
+              </button>
+              <button type="button" onClick={() => setCloudProvider('folder')} className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'folder' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
                 {lang === 'fr' ? 'Dossier synchronisé' : 'Synced folder'}
               </button>
-              <button type="button" onClick={() => setCloudProvider('generic')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'generic' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+              <button type="button" onClick={() => setCloudProvider('generic')} className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'generic' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
                 {lang === 'fr' ? 'Endpoint HTTP' : 'HTTP endpoint'}
               </button>
-              <button type="button" onClick={() => setCloudProvider('supabase')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'supabase' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+              <button type="button" onClick={() => setCloudProvider('supabase')} className={`rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'supabase' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
                 Supabase Storage
               </button>
             </div>
-            {cloudProvider === 'folder' ? (
+            {cloudProvider === 'encrypted' ? (
+              <>
+                <label className="block text-xs font-medium text-slate-700 mb-1">{lang === 'fr' ? 'Phrase secrète' : 'Passphrase'}</label>
+                <input
+                  type="password"
+                  aria-label="Backup passphrase"
+                  value={backupPassphrase}
+                  onChange={(e) => setBackupPassphrase(e.target.value)}
+                  placeholder={lang === 'fr' ? 'Au moins 8 caractères' : 'At least 8 characters'}
+                  autoComplete="new-password"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-2"
+                />
+                <p className="text-[11px] text-slate-500 mb-3">
+                  {lang === 'fr'
+                    ? 'La phrase secrète n\'est pas enregistrée. Sans elle, le fichier ne peut pas être restauré.'
+                    : 'The passphrase is not saved. Without it, the file cannot be restored.'}
+                </p>
+                <div className="flex flex-wrap gap-2 mb-1">
+                  <button type="button" onClick={() => { void handleEncryptedExport(); }} className="flex-1 min-w-[140px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
+                    {lang === 'fr' ? 'Télécharger la sauvegarde chiffrée' : 'Download encrypted backup'}
+                  </button>
+                  <button type="button" onClick={() => encryptedFileInputRef.current?.click()} className="flex-1 min-w-[140px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
+                    {lang === 'fr' ? 'Restaurer un fichier chiffré' : 'Restore encrypted file'}
+                  </button>
+                </div>
+                <input
+                  ref={encryptedFileInputRef}
+                  type="file"
+                  accept=".json,.wci.json,application/json"
+                  className="hidden"
+                  aria-label="Encrypted backup file"
+                  onChange={(e) => { void handleEncryptedFile(e); }}
+                />
+              </>
+            ) : cloudProvider === 'folder' ? (
               <>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 mb-3">
                   <p className="text-xs font-medium text-slate-800 mb-1">
@@ -1306,24 +1413,30 @@ export function WciAuditShell() {
             />
               </>
             )}
-            <div className="flex flex-wrap gap-2">
-              {cloudProvider !== 'folder' && (
-                <button type="button" onClick={saveCloudConfig} className="flex-1 min-w-[90px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
-                  {lang === 'fr' ? 'Enregistrer' : 'Save'}
+            {cloudProvider !== 'encrypted' && (
+              <div className="flex flex-wrap gap-2">
+                {cloudProvider !== 'folder' && (
+                  <button type="button" onClick={saveCloudConfig} className="flex-1 min-w-[90px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
+                    {lang === 'fr' ? 'Enregistrer' : 'Save'}
+                  </button>
+                )}
+                <button type="button" onClick={() => { void handleCloudBackup(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
+                  {lang === 'fr' ? 'Sauvegarder' : 'Backup now'}
                 </button>
-              )}
-              <button type="button" onClick={() => { void handleCloudBackup(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
-                {lang === 'fr' ? 'Sauvegarder' : 'Backup now'}
-              </button>
-              <button type="button" onClick={() => { void handleCloudRestore(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
-                {lang === 'fr' ? 'Restaurer' : 'Restore'}
-              </button>
-            </div>
+                <button type="button" onClick={() => { void handleCloudRestore(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
+                  {lang === 'fr' ? 'Restaurer' : 'Restore'}
+                </button>
+              </div>
+            )}
             <p className="text-[11px] text-slate-500 mt-3">
-              {cloudProvider === 'folder'
+              {cloudProvider === 'encrypted'
                 ? (lang === 'fr'
-                  ? 'Option recommandée : pas de clé publique et pas de règle SQL. Votre dossier local synchronisé protège le fichier.'
-                  : 'Recommended option: no public key and no SQL rule. Your synced local folder protects the file.')
+                  ? 'Option recommandée : chiffrée dans votre navigateur (AES-GCM). Aucune clé publique, aucune règle SQL. Gardez le fichier et la phrase secrète en sécurité.'
+                  : 'Recommended option: encrypted in your browser (AES-GCM). No public key, no SQL rule. Keep the file and the passphrase safe.')
+                : cloudProvider === 'folder'
+                ? (lang === 'fr'
+                  ? 'Sans clé publique ni règle SQL. Votre dossier local synchronisé protège le fichier.'
+                  : 'No public key and no SQL rule. Your synced local folder protects the file.')
                 : cloudProvider === 'supabase'
                 ? (lang === 'fr'
                   ? 'Option avancée. Le dossier privé est un secret et doit correspondre aux règles SQL du dashboard Supabase (voir docs/cloud-backup-supabase.md).'

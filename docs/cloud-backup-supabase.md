@@ -1,8 +1,9 @@
 # Cloud backup with Supabase Storage (advanced option)
 
-> **Recommended alternative:** use a synced folder (OneDrive, Google Drive,
-> Dropbox and others). It needs no public key, no bucket and no SQL rules.
-> See [docs/backup-synced-folder.md](./backup-synced-folder.md).
+> **Recommended alternative:** use the encrypted backup file. It needs no cloud
+> account, no public key, no bucket and no SQL rules. See
+> [docs/backup-encrypted-file.md](./backup-encrypted-file.md). A synced folder
+> is another option: [docs/backup-synced-folder.md](./backup-synced-folder.md).
 >
 > Supabase Storage is optional and advanced. If an upload fails with a
 > row-level security error, the SQL rules do not match the private folder in the

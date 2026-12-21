@@ -3,6 +3,10 @@
 This is the simple and safe way to keep an off-device backup. It does not use a
 public key, a bucket or SQL rules.
 
+> If you do not want to use a cloud drive folder or browser folder permission,
+> use the encrypted backup file instead:
+> [docs/backup-encrypted-file.md](./backup-encrypted-file.md).
+
 Use a folder that your cloud service already syncs on your computer (OneDrive,
 Google Drive, Dropbox and others). The app writes the backup file in that folder.
 Your cloud account then copies it to your cloud storage.
