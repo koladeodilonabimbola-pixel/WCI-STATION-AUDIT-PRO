@@ -1,4 +1,12 @@
-# Cloud backup with Supabase Storage
+# Cloud backup with Supabase Storage (advanced option)
+
+> **Recommended alternative:** use a synced folder (OneDrive, Google Drive,
+> Dropbox and others). It needs no public key, no bucket and no SQL rules.
+> See [docs/backup-synced-folder.md](./backup-synced-folder.md).
+>
+> Supabase Storage is optional and advanced. If an upload fails with a
+> row-level security error, the SQL rules do not match the private folder in the
+> app.
 
 This app can back up and restore its audit data to a Supabase Storage bucket.
 
@@ -154,5 +162,5 @@ the same folder value as the app.
 - The private folder is stored in this browser's local storage, together with
   the other cloud settings. Enter the same folder on another device to restore
   the same backup there.
-- Auto-backup runs every 5 minutes when a provider is configured.
+- Auto-backup runs every 5 minutes for the synced folder option and for a generic HTTP endpoint. Supabase Storage backup runs only when you click Backup now.
 - Keep the generic HTTP endpoint option if you prefer to host your own server.

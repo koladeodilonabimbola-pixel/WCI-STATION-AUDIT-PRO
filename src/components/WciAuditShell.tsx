@@ -139,7 +139,7 @@ export function WciAuditShell() {
   const [showCloud, setShowCloud] = useState(false);
   const [cloudUrl, setCloudUrl] = useState<string>(() => localStorage.getItem('wci_cloud_url') || '');
   const [cloudToken, setCloudToken] = useState<string>(() => localStorage.getItem('wci_cloud_token') || '');
-  const [cloudProvider, setCloudProvider] = useState<'generic' | 'supabase'>(() => (localStorage.getItem('wci_cloud_provider') as 'generic' | 'supabase') || 'generic');
+  const [cloudProvider, setCloudProvider] = useState<'folder' | 'generic' | 'supabase'>(() => (localStorage.getItem('wci_cloud_provider') === 'generic' ? 'generic' : 'folder'));
   const [supabaseUrl, setSupabaseUrl] = useState<string>(() => localStorage.getItem('wci_supabase_url') || '');
   const [supabaseKey, setSupabaseKey] = useState<string>(() => localStorage.getItem('wci_supabase_key') || '');
   const [supabaseBucket, setSupabaseBucket] = useState<string>(() => localStorage.getItem('wci_supabase_bucket') || 'wci-backups');
@@ -433,29 +433,39 @@ export function WciAuditShell() {
     URL.revokeObjectURL(url);
   };
 
-  const writeBackup = async (dir: any) => {
-    if (!dir) return;
+  const writeBackup = async (dir: any): Promise<boolean> => {
+    if (!dir) return false;
     try {
       const perm = await dir.requestPermission?.({ mode: 'readwrite' });
-      if (perm && perm !== 'granted') return;
+      if (perm && perm !== 'granted') return false;
       const fh = await dir.getFileHandle('wci-audit-backup.json', { create: true });
       const w = await fh.createWritable();
       await w.write(JSON.stringify({ schemaVersion: SCHEMA_VERSION, data: backupDataRef.current }, null, 2));
       await w.close();
+      return true;
     } catch (err) {
       console.error('Backup write failed:', err);
+      return false;
     }
   };
 
   const handlePickBackupDir = async () => {
+    if (typeof (window as any).showDirectoryPicker !== 'function') {
+      window.alert(lang === 'fr'
+        ? 'Ce navigateur ne permet pas de choisir un dossier. Utilisez Chrome ou Edge, ou exportez le fichier JSON.'
+        : 'This browser cannot choose a folder. Use Chrome or Edge, or export the JSON file.');
+      return;
+    }
     try {
       const dir = await (window as any).showDirectoryPicker();
       setBackupDir(dir);
       await idbSet('backup_dir_handle', dir);
-      await writeBackup(dir);
-      window.alert(lang === 'fr' ? 'Dossier de sauvegarde configuré.' : 'Backup folder configured.');
+      const ok = await writeBackup(dir);
+      window.alert(ok
+        ? (lang === 'fr' ? 'Dossier de sauvegarde configuré.' : 'Backup folder configured.')
+        : (lang === 'fr' ? 'Impossible d\'écrire dans ce dossier.' : 'Cannot write to this folder.'));
     } catch {
-      // user cancelled or unsupported
+      // user cancelled
     }
   };
 
@@ -508,7 +518,14 @@ export function WciAuditShell() {
   const handleCloudBackup = async () => {
     const payload = { schemaVersion: SCHEMA_VERSION, data: backupDataRef.current, exportedAt: new Date().toISOString() };
     try {
-      if (cloudProvider === 'supabase') {
+      if (cloudProvider === 'folder') {
+        if (!backupDir) {
+          window.alert(lang === 'fr' ? 'Choisissez un dossier de sauvegarde d\'abord.' : 'Choose a backup folder first.');
+          return;
+        }
+        const ok = await writeBackup(backupDir);
+        if (!ok) throw new Error('write failed');
+      } else if (cloudProvider === 'supabase') {
         const sb = await getSupabase();
         if (!sb) {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
@@ -543,7 +560,17 @@ export function WciAuditShell() {
     if (!window.confirm(lang === 'fr' ? 'Restaurer les données depuis le cloud ?' : 'Restore data from cloud?')) return;
     try {
       let parsed: any;
-      if (cloudProvider === 'supabase') {
+      if (cloudProvider === 'folder') {
+        if (!backupDir) {
+          window.alert(lang === 'fr' ? 'Choisissez un dossier de sauvegarde d\'abord.' : 'Choose a backup folder first.');
+          return;
+        }
+        const perm = await backupDir.requestPermission?.({ mode: 'read' });
+        if (perm && perm !== 'granted') throw new Error('permission');
+        const fh = await backupDir.getFileHandle('wci-audit-backup.json');
+        const file = await fh.getFile();
+        parsed = JSON.parse(await file.text());
+      } else if (cloudProvider === 'supabase') {
         const sb = await getSupabase();
         if (!sb) {
           window.alert(lang === 'fr' ? 'Configurez Supabase d\'abord.' : 'Configure Supabase first.');
@@ -591,13 +618,12 @@ export function WciAuditShell() {
     return () => window.clearInterval(id);
   }, [backupDir]);
 
-  // Auto cloud backup every 5 minutes if configured
+  // Auto cloud backup every 5 minutes for a configured HTTP endpoint
   useEffect(() => {
-    const configured = cloudProvider === 'supabase' ? (supabaseUrl && supabaseKey) : cloudUrl;
-    if (!configured) return;
+    if (cloudProvider !== 'generic' || !cloudUrl) return;
     const id = window.setInterval(() => { void handleCloudBackup(); }, 5 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [cloudProvider, cloudUrl, cloudToken, supabaseUrl, supabaseKey, supabaseBucket, supabaseFolder]);
+  }, [cloudProvider, cloudUrl, cloudToken]);
 
   const handlePrintReport = () => {
     const stationName = activeStation?.name || 'Station';
@@ -1189,15 +1215,41 @@ export function WciAuditShell() {
               <h2 id="cloud-title" className="text-base font-semibold">{lang === 'fr' ? 'Sauvegarde cloud' : 'Cloud backup'}</h2>
               <button type="button" onClick={() => setShowCloud(false)} className="text-slate-500 hover:text-slate-900" aria-label="Close">✕</button>
             </div>
-            <div className="flex gap-2 mb-3">
-              <button type="button" onClick={() => setCloudProvider('generic')} className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'generic' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+            <div className="flex flex-wrap gap-2 mb-3">
+              <button type="button" onClick={() => setCloudProvider('folder')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'folder' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+                {lang === 'fr' ? 'Dossier synchronisé' : 'Synced folder'}
+              </button>
+              <button type="button" onClick={() => setCloudProvider('generic')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'generic' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
                 {lang === 'fr' ? 'Endpoint HTTP' : 'HTTP endpoint'}
               </button>
-              <button type="button" onClick={() => setCloudProvider('supabase')} className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'supabase' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
+              <button type="button" onClick={() => setCloudProvider('supabase')} className={`flex-1 min-w-[100px] rounded-lg border px-2 py-1.5 text-xs font-medium ${cloudProvider === 'supabase' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
                 Supabase Storage
               </button>
             </div>
-            {cloudProvider === 'supabase' ? (
+            {cloudProvider === 'folder' ? (
+              <>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 mb-3">
+                  <p className="text-xs font-medium text-slate-800 mb-1">
+                    {backupDir
+                      ? (lang === 'fr' ? `Dossier actif : ${backupDir.name || 'dossier'}` : `Active folder: ${backupDir.name || 'folder'}`)
+                      : (lang === 'fr' ? 'Aucun dossier choisi' : 'No folder selected')}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mb-2">
+                    {lang === 'fr'
+                      ? 'Choisissez un dossier sur cet ordinateur, par exemple dans OneDrive, Google Drive ou Dropbox. Le fichier wci-audit-backup.json est écrit dans ce dossier. Aucune clé publique ni règle SQL n\'est utilisée.'
+                      : 'Choose a folder on this computer, for example inside OneDrive, Google Drive or Dropbox. The app writes wci-audit-backup.json in that folder. No public key or SQL rule is used.'}
+                  </p>
+                  <button type="button" onClick={() => { void handlePickBackupDir(); }} className="w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm font-medium hover:bg-slate-50">
+                    {backupDir ? (lang === 'fr' ? 'Changer de dossier' : 'Change folder') : (lang === 'fr' ? 'Choisir le dossier' : 'Choose folder')}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 mb-3">
+                  {lang === 'fr'
+                    ? 'Sauvegarde automatique toutes les 5 minutes quand un dossier est choisi (Chrome ou Edge). Le dossier doit être synchronisé par votre service cloud.'
+                    : 'Auto backup every 5 minutes when a folder is selected (Chrome or Edge). The folder must be synced by your cloud service.'}
+                </p>
+              </>
+            ) : cloudProvider === 'supabase' ? (
               <>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Supabase URL</label>
                 <input type="url" value={supabaseUrl} onChange={(e) => setSupabaseUrl(e.target.value)} placeholder="https://xxx.supabase.co" className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm mb-3" />
@@ -1255,9 +1307,11 @@ export function WciAuditShell() {
               </>
             )}
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={saveCloudConfig} className="flex-1 min-w-[90px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
-                {lang === 'fr' ? 'Enregistrer' : 'Save'}
-              </button>
+              {cloudProvider !== 'folder' && (
+                <button type="button" onClick={saveCloudConfig} className="flex-1 min-w-[90px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
+                  {lang === 'fr' ? 'Enregistrer' : 'Save'}
+                </button>
+              )}
               <button type="button" onClick={() => { void handleCloudBackup(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
                 {lang === 'fr' ? 'Sauvegarder' : 'Backup now'}
               </button>
@@ -1266,10 +1320,14 @@ export function WciAuditShell() {
               </button>
             </div>
             <p className="text-[11px] text-slate-500 mt-3">
-              {cloudProvider === 'supabase'
+              {cloudProvider === 'folder'
                 ? (lang === 'fr'
-                  ? 'Le dossier privé est un secret. Copiez-le dans les règles SQL du dashboard Supabase (voir docs/cloud-backup-supabase.md).'
-                  : 'The private folder is a secret. Copy it into the SQL rules in your Supabase dashboard (see docs/cloud-backup-supabase.md).')
+                  ? 'Option recommandée : pas de clé publique et pas de règle SQL. Votre dossier local synchronisé protège le fichier.'
+                  : 'Recommended option: no public key and no SQL rule. Your synced local folder protects the file.')
+                : cloudProvider === 'supabase'
+                ? (lang === 'fr'
+                  ? 'Option avancée. Le dossier privé est un secret et doit correspondre aux règles SQL du dashboard Supabase (voir docs/cloud-backup-supabase.md).'
+                  : 'Advanced option. The private folder is a secret and must match the SQL rules in your Supabase dashboard (see docs/cloud-backup-supabase.md).')
                 : (lang === 'fr' ? 'Utilisez n\'importe quel endpoint HTTP qui accepte un JSON (POST) et renvoie un JSON (GET).' : 'Use any HTTP endpoint that accepts JSON (POST) and returns JSON (GET).')}
             </p>
           </div>

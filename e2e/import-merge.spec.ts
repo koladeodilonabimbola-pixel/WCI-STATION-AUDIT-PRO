@@ -192,6 +192,7 @@ test.describe('Cloud backup (browser)', () => {
     const dialogs = dialogQueue(page);
 
     await page.getByRole('button', { name: /cloud/i }).click();
+    await page.getByRole('button', { name: /endpoint http/i }).click();
     await page.getByPlaceholder('https://...').fill(ENDPOINT);
 
     const savePromise = dialogs.next();
@@ -211,6 +212,7 @@ test.describe('Cloud backup (browser)', () => {
     const dialogs = dialogQueue(page);
 
     await page.getByRole('button', { name: /cloud/i }).click();
+    await page.getByRole('button', { name: /endpoint http/i }).click();
     await page.getByPlaceholder('https://...').fill(ENDPOINT);
 
     const savePromise = dialogs.next();
