@@ -867,7 +867,7 @@ export function WciAuditShell() {
                     : `Local storage at ${storagePct} %: export your data to avoid loss.`}
                 </p>
               )}
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleExportData}
@@ -911,7 +911,7 @@ export function WciAuditShell() {
                 className="hidden"
                 onChange={handleImportExcel}
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => csvInputRef.current?.click()}
@@ -934,7 +934,7 @@ export function WciAuditShell() {
                   {lang === 'fr' ? 'Modèle' : 'Template'}
                 </button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handlePrintReport}
@@ -964,7 +964,7 @@ export function WciAuditShell() {
                   {lang === 'fr' ? 'Cloud' : 'Cloud'}
                 </button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={undo}
@@ -982,7 +982,7 @@ export function WciAuditShell() {
                   {lang === 'fr' ? 'Rétablir' : 'Redo'}
                 </button>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => { setAuditLog(loadAuditLog()); setShowAuditLog(true); }}
@@ -1169,14 +1169,14 @@ export function WciAuditShell() {
             />
               </>
             )}
-            <div className="flex gap-2">
-              <button type="button" onClick={saveCloudConfig} className="flex-1 rounded-lg bg-slate-900 text-white px-3 py-2 text-sm font-medium hover:bg-slate-800">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={saveCloudConfig} className="flex-1 min-w-[90px] rounded-lg bg-slate-900 text-white px-2 py-2 text-sm font-medium hover:bg-slate-800">
                 {lang === 'fr' ? 'Enregistrer' : 'Save'}
               </button>
-              <button type="button" onClick={() => { void handleCloudBackup(); }} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              <button type="button" onClick={() => { void handleCloudBackup(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
                 {lang === 'fr' ? 'Sauvegarder' : 'Backup now'}
               </button>
-              <button type="button" onClick={() => { void handleCloudRestore(); }} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium hover:bg-slate-50">
+              <button type="button" onClick={() => { void handleCloudRestore(); }} className="flex-1 min-w-[90px] rounded-lg border border-slate-200 px-2 py-2 text-sm font-medium hover:bg-slate-50">
                 {lang === 'fr' ? 'Restaurer' : 'Restore'}
               </button>
             </div>
